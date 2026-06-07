@@ -1,4 +1,8 @@
-from transcript import clean_vtt
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from transcript import TranscriptError, clean_vtt, fetch_subtitle_text
 
 SAMPLE_VTT = """WEBVTT
 
@@ -40,3 +44,33 @@ def test_clean_vtt_concatenates_when_no_overlap():
 
 def test_clean_vtt_returns_empty_string_for_no_cues():
     assert clean_vtt('WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n') == ''
+
+
+def test_fetch_subtitle_text_raises_when_ytdlp_missing(tmp_path):
+    with patch('transcript.subprocess.run', side_effect=FileNotFoundError):
+        with pytest.raises(TranscriptError, match='yt-dlp is not installed'):
+            fetch_subtitle_text('https://youtube.com/watch?v=abc', str(tmp_path))
+
+
+def test_fetch_subtitle_text_raises_on_nonzero_exit(tmp_path):
+    fake_result = MagicMock(returncode=1, stderr='ERROR: Video unavailable\n')
+    with patch('transcript.subprocess.run', return_value=fake_result):
+        with pytest.raises(TranscriptError, match='Failed to fetch transcript: ERROR: Video unavailable'):
+            fetch_subtitle_text('https://youtube.com/watch?v=abc', str(tmp_path))
+
+
+def test_fetch_subtitle_text_raises_when_no_captions_found(tmp_path):
+    fake_result = MagicMock(returncode=0, stderr='')
+    with patch('transcript.subprocess.run', return_value=fake_result):
+        with pytest.raises(TranscriptError, match='No English captions available'):
+            fetch_subtitle_text('https://youtube.com/watch?v=abc', str(tmp_path))
+
+
+def test_fetch_subtitle_text_returns_vtt_file_contents(tmp_path):
+    (tmp_path / 'abc123.en.vtt').write_text(
+        'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhello world\n', encoding='utf-8'
+    )
+    fake_result = MagicMock(returncode=0, stderr='')
+    with patch('transcript.subprocess.run', return_value=fake_result):
+        text = fetch_subtitle_text('https://youtube.com/watch?v=abc', str(tmp_path))
+    assert 'hello world' in text

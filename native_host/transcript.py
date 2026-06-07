@@ -1,4 +1,7 @@
+import glob
+import os
 import re
+import subprocess
 
 _CUE_TIMING_RE = re.compile(r'-->')
 _TAG_RE = re.compile(r'<[^>]+>')
@@ -31,3 +34,33 @@ def _overlap_length(running, incoming):
         if running[-length:] == incoming[:length]:
             return length
     return 0
+
+
+def fetch_subtitle_text(url, workdir):
+    output_template = os.path.join(workdir, '%(id)s')
+    try:
+        result = subprocess.run(
+            [
+                'yt-dlp', '--skip-download',
+                '--write-subs', '--write-auto-subs',
+                '--sub-langs', 'en.*', '--sub-format', 'vtt',
+                '-o', output_template, '--', url,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except FileNotFoundError:
+        raise TranscriptError('yt-dlp is not installed or not on PATH.')
+
+    if result.returncode != 0:
+        stderr_lines = result.stderr.strip().splitlines()
+        summary = stderr_lines[-1] if stderr_lines else 'unknown error'
+        raise TranscriptError(f'Failed to fetch transcript: {summary}')
+
+    vtt_files = sorted(glob.glob(os.path.join(workdir, '*.vtt')))
+    if not vtt_files:
+        raise TranscriptError('No English captions available for this video.')
+
+    with open(vtt_files[0], encoding='utf-8') as fh:
+        return fh.read()
