@@ -50,6 +50,46 @@ def _resolve_yt_dlp_path():
     return None
 
 
+_UNSUPPORTED_PYTHON_RE = re.compile(r'unsupported version of Python', re.IGNORECASE)
+_MIN_PYTHON_VERSION = (3, 10)
+
+# yt-dlp's standalone script has a "#!/usr/bin/env python3" shebang, which
+# under Chrome's minimal native-host PATH can resolve to an old system Python
+# (e.g. macOS's bundled 3.9) even though a newer interpreter exists elsewhere.
+# These are common locations for a modern Python 3 on macOS.
+_PYTHON3_CANDIDATES = (
+    '/opt/homebrew/bin/python3',
+    '/usr/local/bin/python3',
+    os.path.expanduser('~/.local/bin/python3'),
+)
+
+
+def _python3_version(python_path):
+    try:
+        result = subprocess.run(
+            [python_path, '-c', 'import sys; print(*sys.version_info[:2])'],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        return tuple(int(part) for part in result.stdout.split()[:2])
+    except ValueError:
+        return None
+
+
+def _find_modern_python3():
+    for candidate in _PYTHON3_CANDIDATES:
+        version = _python3_version(candidate)
+        if version and version >= _MIN_PYTHON_VERSION:
+            return candidate
+    return None
+
+
 class TranscriptError(Exception):
     pass
 
@@ -91,20 +131,24 @@ def fetch_subtitle_text(url, workdir):
         raise TranscriptError('yt-dlp is not installed or not on PATH.')
 
     output_template = os.path.join(workdir, '%(id)s')
+    command = [
+        yt_dlp_path, '--skip-download',
+        '--write-subs', '--write-auto-subs',
+        '--sub-langs', _SUB_LANGS, '--sub-format', 'vtt',
+        '-o', output_template, '--', url,
+    ]
     try:
-        result = subprocess.run(
-            [
-                yt_dlp_path, '--skip-download',
-                '--write-subs', '--write-auto-subs',
-                '--sub-langs', _SUB_LANGS, '--sub-format', 'vtt',
-                '-o', output_template, '--', url,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
     except FileNotFoundError:
         raise TranscriptError('yt-dlp is not installed or not on PATH.')
+
+    if result.returncode != 0 and _UNSUPPORTED_PYTHON_RE.search(result.stderr):
+        # yt-dlp's own "#!/usr/bin/env python3" shebang resolved to a Python
+        # older than its minimum (3.10). Retry by running the script
+        # explicitly under a modern interpreter located elsewhere.
+        modern_python3 = _find_modern_python3()
+        if modern_python3:
+            result = subprocess.run([modern_python3] + command, capture_output=True, text=True, timeout=120)
 
     if result.returncode != 0:
         stderr_lines = result.stderr.strip().splitlines()

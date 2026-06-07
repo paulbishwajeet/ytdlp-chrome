@@ -2,7 +2,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from transcript import TranscriptError, clean_vtt, fetch_subtitle_text, _resolve_yt_dlp_path
+import transcript
+from transcript import (
+    TranscriptError,
+    clean_vtt,
+    fetch_subtitle_text,
+    _resolve_yt_dlp_path,
+    _find_modern_python3,
+    _python3_version,
+)
 
 SAMPLE_VTT = """WEBVTT
 
@@ -138,3 +146,83 @@ def test_fetch_subtitle_text_raises_when_only_translated_tracks_present(tmp_path
     with patch('transcript.subprocess.run', return_value=fake_result):
         with pytest.raises(TranscriptError, match='No English captions available'):
             fetch_subtitle_text('https://youtube.com/watch?v=abc', str(tmp_path))
+
+
+UNSUPPORTED_PYTHON_STDERR = (
+    'ImportError: You are using an unsupported version of Python. '
+    'Only Python versions 3.10 and above are supported by yt-dlp'
+)
+
+
+def test_fetch_subtitle_text_retries_under_modern_python_on_unsupported_python_error(tmp_path):
+    # The bundled yt-dlp script's "#!/usr/bin/env python3" shebang can resolve
+    # to an old system Python under Chrome's minimal native-host PATH, even
+    # when a modern interpreter exists elsewhere. On that specific failure,
+    # retry by running the script explicitly under a located modern Python 3.
+    (tmp_path / 'abc.en.vtt').write_text(
+        'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhello world\n', encoding='utf-8'
+    )
+    first_attempt = MagicMock(returncode=1, stderr=UNSUPPORTED_PYTHON_STDERR)
+    second_attempt = MagicMock(returncode=0, stderr='')
+    with patch('transcript._resolve_yt_dlp_path', return_value='/home/.local/bin/yt-dlp'), \
+         patch('transcript._find_modern_python3', return_value='/opt/homebrew/bin/python3'), \
+         patch('transcript.subprocess.run', side_effect=[first_attempt, second_attempt]) as mock_run:
+        text = fetch_subtitle_text('https://youtube.com/watch?v=abc', str(tmp_path))
+
+    assert 'hello world' in text
+    first_command = mock_run.call_args_list[0][0][0]
+    second_command = mock_run.call_args_list[1][0][0]
+    assert first_command[0] == '/home/.local/bin/yt-dlp'
+    assert second_command[:2] == ['/opt/homebrew/bin/python3', '/home/.local/bin/yt-dlp']
+
+
+def test_fetch_subtitle_text_raises_when_unsupported_python_and_no_modern_interpreter_found(tmp_path):
+    fake_result = MagicMock(returncode=1, stderr=UNSUPPORTED_PYTHON_STDERR)
+    with patch('transcript._resolve_yt_dlp_path', return_value='/home/.local/bin/yt-dlp'), \
+         patch('transcript._find_modern_python3', return_value=None), \
+         patch('transcript.subprocess.run', return_value=fake_result) as mock_run:
+        with pytest.raises(TranscriptError, match='Failed to fetch transcript'):
+            fetch_subtitle_text('https://youtube.com/watch?v=abc', str(tmp_path))
+    mock_run.assert_called_once()
+
+
+def test_fetch_subtitle_text_does_not_retry_on_unrelated_errors(tmp_path):
+    fake_result = MagicMock(returncode=1, stderr='ERROR: Video unavailable\n')
+    with patch('transcript._resolve_yt_dlp_path', return_value='/home/.local/bin/yt-dlp'), \
+         patch('transcript._find_modern_python3') as mock_find, \
+         patch('transcript.subprocess.run', return_value=fake_result):
+        with pytest.raises(TranscriptError, match='Failed to fetch transcript: ERROR: Video unavailable'):
+            fetch_subtitle_text('https://youtube.com/watch?v=abc', str(tmp_path))
+    mock_find.assert_not_called()
+
+
+def test_python3_version_parses_output():
+    fake_result = MagicMock(returncode=0, stdout='3 13\n')
+    with patch('transcript.subprocess.run', return_value=fake_result):
+        assert _python3_version('/opt/homebrew/bin/python3') == (3, 13)
+
+
+def test_python3_version_returns_none_on_nonzero_exit():
+    fake_result = MagicMock(returncode=1, stdout='')
+    with patch('transcript.subprocess.run', return_value=fake_result):
+        assert _python3_version('/usr/bin/python3') is None
+
+
+def test_python3_version_returns_none_when_executable_missing():
+    with patch('transcript.subprocess.run', side_effect=OSError):
+        assert _python3_version('/no/such/python3') is None
+
+
+def test_find_modern_python3_returns_first_supported_candidate():
+    def fake_version(path):
+        return {'/usr/bin/python3': (3, 9), '/opt/homebrew/bin/python3': (3, 14)}.get(path)
+
+    with patch('transcript._python3_version', side_effect=fake_version), \
+         patch.object(transcript, '_PYTHON3_CANDIDATES', ('/usr/bin/python3', '/opt/homebrew/bin/python3')):
+        assert _find_modern_python3() == '/opt/homebrew/bin/python3'
+
+
+def test_find_modern_python3_returns_none_when_nothing_modern_available():
+    with patch('transcript._python3_version', return_value=(3, 9)), \
+         patch.object(transcript, '_PYTHON3_CANDIDATES', ('/usr/bin/python3',)):
+        assert _find_modern_python3() is None
