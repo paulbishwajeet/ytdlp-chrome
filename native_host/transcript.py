@@ -5,6 +5,26 @@ import subprocess
 
 _CUE_TIMING_RE = re.compile(r'-->')
 _TAG_RE = re.compile(r'<[^>]+>')
+_METADATA_LINE_RE = re.compile(r'^(Kind|Language):')
+
+# Matches genuine English caption-track language codes (auto-generated "en",
+# original-language "en-orig", regional variants like "en-US"). Deliberately
+# excludes auto-translated tracks such as "en-de-DE" or "en-ja", whose codes
+# also start with "en" (English is the *source* language) but whose cue text
+# is in another language.
+_ENGLISH_LANG_CODE_RE = re.compile(
+    r'^en(-orig|-US|-GB|-CA|-AU|-NZ|-IE|-IN|-ZA)?$'
+)
+_VTT_FILENAME_LANG_RE = re.compile(r'\.([A-Za-z-]+)\.vtt$')
+
+# yt-dlp matches each comma-separated --sub-langs entry against available
+# language codes with re.match (prefix match), so each entry is anchored with
+# a trailing "$" to request only genuine English tracks -- never translation
+# tracks like "en-de-DE" (which a bare "en.*" would also match and attempt to
+# download, wasting requests and risking spurious failures on rate limits).
+_SUB_LANGS = ','.join(f'{code}$' for code in (
+    'en', 'en-orig', 'en-US', 'en-GB', 'en-CA', 'en-AU', 'en-NZ', 'en-IE', 'en-IN', 'en-ZA',
+))
 
 
 class TranscriptError(Exception):
@@ -15,7 +35,13 @@ def clean_vtt(vtt_text):
     words = []
     for raw_line in vtt_text.splitlines():
         line = raw_line.strip()
-        if not line or line == 'WEBVTT' or line.isdigit() or _CUE_TIMING_RE.search(line):
+        if (
+            not line
+            or line == 'WEBVTT'
+            or _METADATA_LINE_RE.match(line)
+            or line.isdigit()
+            or _CUE_TIMING_RE.search(line)
+        ):
             continue
 
         cue_words = _TAG_RE.sub('', line).split()
@@ -43,7 +69,7 @@ def fetch_subtitle_text(url, workdir):
             [
                 'yt-dlp', '--skip-download',
                 '--write-subs', '--write-auto-subs',
-                '--sub-langs', 'en.*', '--sub-format', 'vtt',
+                '--sub-langs', _SUB_LANGS, '--sub-format', 'vtt',
                 '-o', output_template, '--', url,
             ],
             capture_output=True,
@@ -58,9 +84,17 @@ def fetch_subtitle_text(url, workdir):
         summary = stderr_lines[-1] if stderr_lines else 'unknown error'
         raise TranscriptError(f'Failed to fetch transcript: {summary}')
 
-    vtt_files = sorted(glob.glob(os.path.join(workdir, '*.vtt')))
+    vtt_files = sorted(
+        path for path in glob.glob(os.path.join(workdir, '*.vtt'))
+        if _is_english_subtitle_file(path)
+    )
     if not vtt_files:
         raise TranscriptError('No English captions available for this video.')
 
     with open(vtt_files[0], encoding='utf-8') as fh:
         return fh.read()
+
+
+def _is_english_subtitle_file(path):
+    match = _VTT_FILENAME_LANG_RE.search(os.path.basename(path))
+    return bool(match and _ENGLISH_LANG_CODE_RE.match(match.group(1)))
