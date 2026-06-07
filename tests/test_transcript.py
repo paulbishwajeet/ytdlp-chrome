@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from transcript import TranscriptError, clean_vtt, fetch_subtitle_text
+from transcript import TranscriptError, clean_vtt, fetch_subtitle_text, _resolve_yt_dlp_path
 
 SAMPLE_VTT = """WEBVTT
 
@@ -58,9 +58,32 @@ def test_clean_vtt_strips_kind_and_language_header_lines():
 
 
 def test_fetch_subtitle_text_raises_when_ytdlp_missing(tmp_path):
-    with patch('transcript.subprocess.run', side_effect=FileNotFoundError):
+    with patch('transcript._resolve_yt_dlp_path', return_value=None):
         with pytest.raises(TranscriptError, match='yt-dlp is not installed'):
             fetch_subtitle_text('https://youtube.com/watch?v=abc', str(tmp_path))
+
+
+def test_resolve_yt_dlp_path_prefers_path_lookup():
+    with patch('transcript.shutil.which', return_value='/usr/bin/yt-dlp'):
+        assert _resolve_yt_dlp_path() == '/usr/bin/yt-dlp'
+
+
+def test_resolve_yt_dlp_path_falls_back_to_common_install_locations(tmp_path):
+    # Chrome launches native messaging hosts with a minimal PATH that often
+    # excludes user-local install directories like ~/.local/bin, so PATH
+    # lookup alone (shutil.which) is not sufficient.
+    candidate = tmp_path / 'yt-dlp'
+    candidate.write_text('#!/bin/sh\n')
+    candidate.chmod(0o755)
+    with patch('transcript.shutil.which', return_value=None), \
+         patch('transcript._COMMON_INSTALL_DIRS', (str(tmp_path),)):
+        assert _resolve_yt_dlp_path() == str(candidate)
+
+
+def test_resolve_yt_dlp_path_returns_none_when_not_found(tmp_path):
+    with patch('transcript.shutil.which', return_value=None), \
+         patch('transcript._COMMON_INSTALL_DIRS', (str(tmp_path),)):
+        assert _resolve_yt_dlp_path() is None
 
 
 def test_fetch_subtitle_text_raises_on_nonzero_exit(tmp_path):

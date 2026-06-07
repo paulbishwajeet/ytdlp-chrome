@@ -1,6 +1,7 @@
 import glob
 import os
 import re
+import shutil
 import subprocess
 
 _CUE_TIMING_RE = re.compile(r'-->')
@@ -25,6 +26,28 @@ _VTT_FILENAME_LANG_RE = re.compile(r'\.([A-Za-z-]+)\.vtt$')
 _SUB_LANGS = ','.join(f'{code}$' for code in (
     'en', 'en-orig', 'en-US', 'en-GB', 'en-CA', 'en-AU', 'en-NZ', 'en-IE', 'en-IN', 'en-ZA',
 ))
+
+# Chrome launches native messaging hosts with a minimal PATH (it does not
+# inherit the user's shell PATH), so a plain "yt-dlp" lookup commonly fails
+# even when it works fine in a terminal. Check these common install
+# locations as a fallback before giving up.
+_COMMON_INSTALL_DIRS = (
+    os.path.expanduser('~/.local/bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/usr/bin',
+)
+
+
+def _resolve_yt_dlp_path():
+    found = shutil.which('yt-dlp')
+    if found:
+        return found
+    for directory in _COMMON_INSTALL_DIRS:
+        candidate = os.path.join(directory, 'yt-dlp')
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
 
 
 class TranscriptError(Exception):
@@ -63,11 +86,15 @@ def _overlap_length(running, incoming):
 
 
 def fetch_subtitle_text(url, workdir):
+    yt_dlp_path = _resolve_yt_dlp_path()
+    if yt_dlp_path is None:
+        raise TranscriptError('yt-dlp is not installed or not on PATH.')
+
     output_template = os.path.join(workdir, '%(id)s')
     try:
         result = subprocess.run(
             [
-                'yt-dlp', '--skip-download',
+                yt_dlp_path, '--skip-download',
                 '--write-subs', '--write-auto-subs',
                 '--sub-langs', _SUB_LANGS, '--sub-format', 'vtt',
                 '-o', output_template, '--', url,
