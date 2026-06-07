@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube Transcript Downloader",
+  "version": "1.0.0",
+  "description": "Download a clean, plain-text transcript of the current YouTube video using yt-dlp.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtGnEzmkkNaNJlnZoCe4M6+RjxdLU2neZmdQrIRpzGV4ZO1l4rRuyZ+gy7jIEUdpmTG3B9Hx8Mu4QsovcN+ZgkO6u/xZ4n/vO2i2DlfW3ua8VEKIKUH8rJumDbqJBIxzAhi101HAglyVUbKWOBy60bT0mxlvszD8FzwUFdvlzzXqUFvP9imS0fajebVGTZEVUO7P/iBYI1gEUQFgQZbvSV3y9xQvD6MeWtc9rq8acw6++KYweKjGf7GSEGjLzSC8IuDI7EHx6g3fLHyB+i8YWnIU5/F4Hiid/fLiXFHOadq+zYZi4JXXBUunN5ApGV3pC9OgMOWRCO+zhzaeWPiTSfQIDAQAB",
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": ["nativeMessaging", "activeTab"],
+  "host_permissions": ["*://*.youtube.com/*"]
+}
