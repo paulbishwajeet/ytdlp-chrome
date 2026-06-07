@@ -24,6 +24,8 @@ current YouTube video using your locally installed `yt-dlp`.
    This writes a host manifest into Chrome's native-messaging-hosts directory
    and makes `native_host/host.py` executable. Re-run it any time you move
    the project directory.
+3. Go back to `chrome://extensions` and click the reload icon on the
+   extension's card, so Chrome picks up the newly registered native host.
 
 ## Usage
 
@@ -42,3 +44,5 @@ current YouTube video using your locally installed `yt-dlp`.
   manual nor auto-generated English captions.
 - **"Unexpected error — see host log"** — check `~/.ytdlp_chrome_host.log`
   for a full traceback.
+- **"Specified native messaging host not found"** — run `python3 install.py`
+  (if you haven't yet) and reload the extension in `chrome://extensions`.
